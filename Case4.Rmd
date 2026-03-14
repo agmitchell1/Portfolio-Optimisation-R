@@ -1,0 +1,764 @@
+---
+title: "Case 2 - ELab"
+author: "Aknur Kuandykova, Anna Mitchell, Demir Yunus, Nina Durowicz"
+date: "2025-04-16"
+output: 
+  rmdformats::material:
+  highlight: tango
+  code_folding: hide
+---
+
+**This is a Case 4 Analysis : Optimal Portfolios.** <br>
+**This analysis is based on the "teamticker.csv" file which was provided to us on Canvas.**
+
+# Introducing the Data
+The case is divided into two parts: <br>
+**Part 1**: Introduction to mean-variance portfolios and <br>
+**Part 2**: Evaluating the performance of a mean-variance portfolio and using data-analytic methods to improve the construction. Part 1 is not included in our Rcode, since its aim was to prepare us for the questions in Part 2 of the Case
+
+_Code overview:_ <br>
+First we loaded the CSV file which contains our 20 assigned tickers (Team B). Then we used "getSymbols()" to download adjusted closing prices from Yahoo Finance from December 31st, 2002, so we don't loose the first observation from 2003, and checked for missing values (none present). We then calculated daily returns with "ROC()". Next, we downloaded DTB3 from FRED and merged it with the "full_dates" to align the dates and then we carried forward the last available risk-free rate.
+```{r}
+library(quantmod)   
+library(quadprog) 
+library(xts)         
+library(zoo)        
+library(dplyr)       
+library(tidyr)    
+library(ggplot2)
+library(tidyr)
+```
+
+```{r}
+teamtickers <- read.csv("/Users/annamitchell/Desktop/maastricht/S2P2/eLab/Cases/Case 4/teamticker.csv")
+
+tickers <- as.character(teamtickers$B) 
+
+getSymbols(tickers, from = "2002-12-31")
+
+adjusted_prices <- do.call(merge, lapply(tickers, function(sym) Ad(get(sym))))
+
+colSums(is.na(adjusted_prices))
+
+daily_returns <- na.omit(ROC(adjusted_prices, type = "discrete"))
+
+getSymbols("DTB3", src = "FRED", from = "2003-01-01")
+
+full_dates <- index(daily_returns)
+
+DTB3_full <- merge(xts(, full_dates), DTB3)
+
+DTB3_filled <- na.locf(DTB3_full)
+```
+
+# Q9. What transformation do you apply to the risk-free rate such that it has the same units as your stock returns?
+
+_Code overview:_ <br>
+Firstly, we converted DTB3 to a daily decimal scale by dividing by 100 and subsequently by 252. Afterwards we merged the two datasets to make sure the dates match and we then extracted the rf column. Ultimately, the code returns a matrix where each stock’s return has the daily risk-free rate subtracted, giving us excess return over the risk-free asset.
+
+```{r}
+rf_daily <- DTB3_filled / 100 / 252
+
+rf_daily2 <- merge(daily_returns, rf_daily, join = "left")
+
+rf_column <- rf_daily2$DTB3  
+
+rf_matrix <- rf_column[, rep(1, ncol(daily_returns))] 
+
+colnames(rf_matrix) <- colnames(daily_returns) 
+
+excess_returns <- daily_returns - rf_matrix
+
+plot(rf_daily, main = "Daily Risk-Free Rate", col = "blue")
+```
+The plot of the daily risk-free rate from 2003 to 2025 shows distinct periods shaped by global economic events: elevated rates pre-2008, near-zero rates post-crisis and during COVID-19, and sharp hikes from 2022 in response to inflation. This underlying rate is crucial for computing excess returns, as it sets the baseline against which risky asset performance is measured.
+
+_Data conversion explanation:_ <br>
+The data for the risk-free rate (DTB3) obtained from FRED is expressed in annual percentage figures (e.g., 4.50 indicates 4.5% annually). To transform it into daily decimal returns, we first divide by 100 (to convert the percentage to decimal) and then divide by 252 (the estimated number of trading days per year). This conversion provides us a daily rate that matches the time unit and format of our stock returns.
+
+We had numerous objectives when dealing with this question. We were required to download adjusted daily stock prices for 20 assigned tickers (Team B) and the 3-month Treasury Bill rate (DTB3) as the proxy for the risk-free rate, in addition to converting prices into daily returns and transforming the annualized risk-free rate into daily decimal returns. We also dealt with calculating the excess returns.
+
+Our result (excess_returns) presents a matrix of N x T excess returns, intended to use in upcoming analysis. 
+
+As a result of analyzing the table it becomes evident that there is:<br>
+  - A compilation of 20 tickers that were processed. <br>
+  - All adjusted prices have complete values, no missing ones. <br>
+  - Our total return observations amount to 118335 (118335 = returns + risk-free rate).
+
+
+# Q10. Estimate means and variances of the excess returns in both subsamples {.tabset}
+
+## 1. Code
+We divide our daily excess-return data into two subsamples/folds - odd (observations from odd calendar days) and even (observations from even calendar days). We perform this to check the stability of the key statistics (mean and standard deviation) across time. This determines if the stock return characteristics are consistent.
+
+_Code overview:_ <br>
+First we split the data into two folds using " format(dates, "%j") %% 2 ". We then computed means and standard deviations of excess returns in both sets (Fold 1 and Fold 2) by applying "colMeans()" and "apply(..., sd)" in order to get fold-specific statistics. Furthermore, we visualized and compared the results by plotting two scatterplots (x-axis: Fold 1 stats; y-axis: Fold 2 stats; diagonal line y = x to check alignment). This step revealed how consistent return characteristics are over time. Additionally, we conducted two-sample t-tests to determine if the mean differences among the folds were statistically significant.
+```{r}
+dates <- index(excess_returns)
+odd_fold <- excess_returns[which(as.numeric(format(dates, "%j")) %% 2 == 1), ]
+even_fold <- excess_returns[which(as.numeric(format(dates, "%j")) %% 2 == 0),]
+
+mean_odd <- colMeans(odd_fold, na.rm = TRUE)
+mean_even <- colMeans(even_fold, na.rm = TRUE)
+
+sd_odd <- apply(odd_fold, 2, sd, na.rm = TRUE)
+sd_even <- apply(even_fold, 2, sd, na.rm = TRUE)
+
+plot(mean_odd, mean_even,
+     xlab = "Mean (Odd days)", ylab = "Mean (Even days)",
+     main = "Comparison of Means", pch = 19, col = "blue") + abline(0, 1, col = "red", lty = 2)
+
+plot(sd_odd, sd_even,
+     xlab = "SD (Odd days)", ylab = "SD (Even days)",
+     main = "Comparison of Standard Deviations", pch = 19, col = "darkgreen") + abline(0, 1, col = "red", lty = 2)
+
+t_result <- t.test(mean_odd, mean_even, paired = TRUE)
+print(t_result)
+```
+The t-test run shows that we reject the null hypothesis that the means are the same and can conclude that there is a statistical significant difference between the two subsamples. We will talk about this in more detail in the following section. 
+
+## 2. Comparison: Means
+(Fold 1 versus Fold 2) <br> 
+**Why are the means so different for the individual stock levels?**
+```{r}
+medians <- apply(excess_returns, 2, median, na.rm = TRUE)
+print(round(medians, 6))
+```
+The mean shows us the average performance of a stock and this can vary due to multiple factors: <br>
+- Company-specific growth <br>
+- Sector exposure <br>
+- Profitability <br>
+- Competitive advantage <br>
+
+```{r}
+plot(mean_odd, mean_even,
+     xlab = "Mean (Odd days)", ylab = "Mean (Even days)",
+     main = "Comparison of Means", pch = 19, col = "blue") + abline(0, 1, col = "red", lty = 2)
+```
+
+In the scatterplot after illustrating the average excess returns from odd days (x-axis) and even days (y-axis), we notice that the points do not align closely with the diagonal line. This indicates:
+
+- A notable difference in estimated means exist between the two subsamples (even, odd). <br>
+- Certain stocks have a positive average return in one fold, while being nearly equal to zero or even slightly negative in another. <br>
+- The average return estimates are inconsistent and sensitive to the subsample. <br>
+- The t-test indicates that these differences are statistically significant, implying that the sample mean is inconsistent over short- term periods. <br>
+
+This is expected, considering that daily stock returns are volatile and their means are typically low (around 0). Accurately estimating the average return requires a large sample size.
+
+## 3. Comparison: Standard Deviations
+(Fold 1 versus Fold 2) <br>
+**Why are the standard deviations quite similar then?**
+```{r}
+sds <- apply(excess_returns, 2, sd, na.rm = TRUE)
+print(round(sds, 6))
+```
+
+The standard deviations usually has similar levels of volatility since the stocks are all exposed to: <br>
+- Broad market swings (systematic risk) <br>
+- Macro events (interest rates, inflation, global shocks) <br>
+- Sector-wide shocks <br>
+- Investor sentiment shifts <br>
+
+```{r}
+plot(sd_odd, sd_even,
+     xlab = "SD (Odd days)", ylab = "SD (Even days)",
+     main = "Comparison of Standard Deviations", pch = 19, col = "darkgreen") + abline(0, 1, col = "red", lty = 2)
+```
+
+In contrast, the scatterplot of standard deviations reveals that the points are located quite close (compressed clustering) to the diagonal line suggesting:
+
+- The risk (volatility) of each stock is significantly more consistent across folds. <br>
+- The standard deviation is a stronger statistic, less affected by temporary variations in the data. <br>
+
+This indicates that the risk estimation is reliable, even when using only half of the data.
+
+## 4. Conclusion: 
+We can conclude that the mean excess returns are unstable between the two folds, it showed some variation. Whereas standard deviations stay quite consistent, almost identical. This is expected in financial data, as estimating volatility is easier than predicting return, risk is more stable over time. 
+
+When it comes to constructing a portfolio, being dependent too much on expected return estimates may result in overfitting and poor outcomes. Risk (volatility) was viewed as more reliable, indicating that risk-based portfolios could result in more reliable outcomes. Moreover, significant variations in means across folds are frequent and must be considered when constructing portfolios based on expected returns. 
+
+→ This explains why high-return stocks are able to have a similar volatility as a lower-return stock. All stocks are affected by the same overall market forces. 
+
+# Q11. Construct the optimized mean-variance portfolio for both folds {.tabset}
+
+This question expands on our earlier analysis/ questions by creating an optimized mean-variance portfolios using both odd and even subsamples of the excess return data (including the risk-free asset as well). This was achieved in two different forms: <br>
+  1. **Unconstrained** (short-selling allowed): weights can be negative. <br> 
+  2. **Constrained** (without short-selling): portfolio weights must be ≥ 0 <br>
+  
+This aims to evaluate how constrains (or the lack of them) affect the optimal distribution of assets. 
+
+## 1. Code
+_Code overview:_ <br>
+We have set gamma = 3 to demonstrate a moderate level of risk aversion and to guarantee that the results stay consistent (gamma explanation below). The function can handle both cases with and without short-selling constraints: if short-selling is allowed, there are no no lower bounds on weights, while if short-selling is disallowed, it enforces non-negative weights. It then uses solve.QP() to maximize the investor’s utility by balancing expected return against risk, represented by the covariance matrix. After finding the optimal weights for the risky assets, the function also calculates the implied weight allocated to the risk-free asset, ensuring the total portfolio sums to 100%. 
+
+```{r}
+gamma <- 3
+
+optimize_portfolio <- function(mu, Sigma, allow_short = TRUE) {
+  N <- length(mu)
+  Dmat <- 2 * gamma * Sigma
+  dvec <- mu
+  
+  if (allow_short) {
+    Amat <- diag(N)
+    bvec <- rep(-1e10, N)  
+    meq <- 0
+  } else {
+    Amat <- diag(N)
+    bvec <- rep(0, N)
+    meq <- 0
+  }
+  
+  result <- solve.QP(Dmat, dvec, Amat, bvec, meq)
+  weights <- result$solution
+  names(weights) <- names(mu)
+  
+  w_rf <- 1 - sum(weights)
+  
+  return(list(weights = weights, riskfree_weight = w_rf))}
+
+mu_odd <- colMeans(odd_fold, na.rm = TRUE)
+Sigma_odd <- cov(odd_fold, use = "complete.obs")
+
+mu_even <- colMeans(even_fold, na.rm = TRUE)
+Sigma_even <- cov(even_fold, use = "complete.obs")
+```
+
+As instructed, we have set the investor’s risk aversion coefficient γ (gamma) to 3. This parameter scales the risk component of the objective function, showing the level of risk the investor is willing to accept regarding the expected return. The matrix Dmat is calculated as __2 * Gamma * Sigma__, which follows the necessary input format for the solve.QP() function. The vector dvec includes the expected excess returns and defines the linear part of the optimization goal.
+
+## 2. Unconstrained (Short-Selling)
+
+**UNCONSTRAINED OPTIMIZATION**: <br>
+*Main idea* : It creates portfolios with no limitations on the weights.
+
+*Result*: Portfolio weights can be negative, indicating short-selling (borrowing or liquidating assets). These portfolios are often diversified, featuring a higher number of non-zero weights, including negative ones. Not perfect/suitable for every investor due to  factors such as trading costs. 
+```{r}
+# Optimize portfolios
+# Optimize portfolios with clear, consistent names
+weights_short_odd <- optimize_portfolio(mu_odd, Sigma_odd, allow_short = TRUE)$weights
+weights_short_even <- optimize_portfolio(mu_even, Sigma_even, allow_short = TRUE)$weights
+```
+
+## 2. Constrained (No Short-Selling)
+
+**CONSTRAINED OPTIMIZATION**: <br>
+*Main idea:* It creates portfolios in which all weights are non-negative (positive or equal to zero). 
+
+*Result:* A small number of assets receive positive portfolio weights, indicating that there are more concentrated portfolios. These portfolios usually favor assets that offer higher expected returns and lower risk (based on our sample data). It copies actual limitation constraints for many investors. 
+```{r}
+weights_noshort_even  <- optimize_portfolio(mu_even, Sigma_even, allow_short = FALSE)$weights
+weights_noshort_odd  <- optimize_portfolio(mu_odd, Sigma_odd, allow_short = FALSE)$weights
+```
+
+## 2. Combine Results
+```{r}
+weights_df <- data.frame(
+  Ticker = names(weights_noshort_odd),
+  Odd_NoShort = round(weights_noshort_odd, 5),
+  Odd_Short = round(weights_short_odd, 5),
+  Even_NoShort = round(weights_noshort_even, 5),
+  Even_Short = round(weights_short_even, 5))
+print(weights_df)
+
+weights_long <- weights_df %>%
+  pivot_longer(
+    cols = -Ticker,
+    names_to = "Portfolio",
+    values_to = "Weight"
+  ) %>%
+  mutate(Sign = ifelse(Weight >= 0, "Positive", "Negative"))
+
+plot_portfolio_weights <- function(data, title) {
+  ggplot(data, aes(x = reorder(Ticker, Weight), y = Weight, fill = Sign)) +
+    geom_bar(stat = "identity") +
+    scale_fill_manual(values = c("Positive" = "darkgreen", "Negative" = "red")) +
+    coord_flip() +  
+    theme_minimal() +
+    labs(title = title, x = "Ticker", y = "Weight") +
+    theme(
+      axis.text.y = element_text(size = 8),
+      axis.text.x = element_text(size = 8),
+      plot.title = element_text(size = 14, face = "bold"))}
+
+plot_odd_noshort    <- plot_portfolio_weights(filter(weights_long, Portfolio == "Odd_NoShort"), "ODD Fold – No Short-Selling")
+plot_odd_short   <- plot_portfolio_weights(filter(weights_long, Portfolio == "Odd_Short"), "ODD Fold – Short-Selling Allowed")
+plot_even_noshort   <- plot_portfolio_weights(filter(weights_long, Portfolio == "Even_NoShort"), "EVEN Fold – No Short-Selling")
+plot_even_short  <- plot_portfolio_weights(filter(weights_long, Portfolio == "Even_Short"), "EVEN Fold – Short-Selling Allowed")
+
+print(plot_odd_noshort)
+print(plot_odd_short)
+print(plot_even_noshort)
+print(plot_even_short)
+```
+
+### Conclusion
+In summary, we combined all four weight sets into a single data frame (weights_df) to enable an easy comparison between odd and even subsamples, as well as between portfolios that allow short-selling and those that do not. This provides insight into portfolio composition changes based on the constraint parameters and the consistency of optimal allocations across different data splits.
+
+#### Graph Analysis
+- _No short-selling portfolios_ (first and third plots) weights are only distributed to positive positions, concentrating the capital among a few top-performing stocks. This leads to fewer portfolios with clear overweighting on a handful of assets. <br>
+- _Short-selling portfolios_ (second and fourth plots) include both positive and negative weights, allowing the optimizer to take negative views on underperforming stocks, which helps increase diversification and improve risk-adjusted performance. The weight distributions here are more spread out, with both long and short exposures contributing to the portfolio’s risk-return tradeoff. <br>
+- _Comparing odd and even folds_, we see that the general patterns hold: the no-short portfolios focus heavily on a small set of winners, while the short-sell portfolios balance long and short positions more symmetrically. However, specific stock allocations differ slightly across folds, reflecting the sample sensitivity of the optimization process.
+
+# Q12. What are the expected return and standard deviation for the optimized portfolios in their training samples? {.tabset}
+
+In order to answer this question correctly we need to evaluate the performance of our optimized portfolios: odd and even observations based on the data they were trained on (in-sample; its own fold) and on the other fold (out-of-sample; validation sample).
+
+## 1. No Short-Selling
+```{r}
+ret_odd_in_odd_noshort <- as.vector(odd_fold %*% weights_noshort_odd) 
+ret_odd_in_even_noshort <- as.vector(even_fold %*% weights_noshort_odd) 
+
+ret_even_in_even_noshort <- as.vector(even_fold %*% weights_noshort_even)
+ret_even_in_odd_noshort <- as.vector(odd_fold %*% weights_noshort_even)
+
+perf_table <- matrix(NA, nrow = 2, ncol = 2)
+colnames(perf_table) <- c("ODD", "EVEN")
+rownames(perf_table) <- c("ODD", "EVEN")
+
+# Portfolio trained on ODD
+mean_odd_in_odd_no <- mean(ret_odd_in_odd_noshort, na.rm = TRUE)
+sd_odd_in_odd_no <- sd(ret_odd_in_odd_noshort, na.rm = TRUE)
+sharpe_odd_in_odd_no <- mean_odd_in_odd_no / sd_odd_in_odd_no
+
+mean_odd_in_even_no <- mean(ret_odd_in_even_noshort, na.rm = TRUE)
+sd_odd_in_even_no <- sd(ret_odd_in_even_noshort, na.rm = TRUE)
+sharpe_odd_in_even_no <- mean_odd_in_even_no / sd_odd_in_even_no
+
+# Portfolio trained on EVEN
+mean_even_in_even_no <- mean(ret_even_in_even_noshort, na.rm = TRUE)
+sd_even_in_even_no <- sd(ret_even_in_even_noshort, na.rm = TRUE)
+sharpe_even_in_even_no <- mean_even_in_even_no / sd_even_in_even_no
+
+mean_even_in_odd_no <- mean(ret_even_in_odd_noshort, na.rm = TRUE)
+sd_even_in_odd_no <- sd(ret_even_in_odd_noshort, na.rm = TRUE)
+sharpe_even_in_odd_no <- mean_even_in_odd_no / sd_even_in_odd_no
+
+# Create comparison tables
+mean_table_no <- matrix(c(mean_odd_in_odd_no, mean_odd_in_even_no,
+                       mean_even_in_odd_no, mean_even_in_even_no),
+                     nrow = 2, byrow = TRUE,
+                     dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+sd_table_no <- matrix(c(sd_odd_in_odd_no, sd_odd_in_even_no,
+                     sd_even_in_odd_no, sd_even_in_even_no),
+                   nrow = 2, byrow = TRUE,
+                   dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+sharpe_table_no <- matrix(c(sharpe_odd_in_odd_no, sharpe_odd_in_even_no,
+                         sharpe_even_in_odd_no, sharpe_even_in_even_no),
+                       nrow = 2, byrow = TRUE,
+                       dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+
+
+# Display Mean Excess Returns table
+knitr::kable(round(mean_table_no, 6), caption = "Mean Excess Returns")
+
+# Display Standard Deviations table
+knitr::kable(round(sd_table_no, 6), caption = "Standard Deviations")
+
+# Display Sharpe Ratios table
+knitr::kable(round(sharpe_table_no, 6), caption = "Sharpe Ratios")
+
+# Show Sharpe ratio difference
+cat("Difference in Sharpe ratios - No Shortselling (ODD - EVEN):", 
+    round(sharpe_table_no["ODD", "ODD"] - sharpe_table_no["ODD", "EVEN"], 6))
+```
+
+These tables summarize the performance of the optimized portfolios under long-only (no short-selling) constraints.
+
+**Mean Excess Returns**: <br>
+When trained and tested on the odd sample, the portfolio delivers ~0.0724% mean excess return, but when applied to the even sample, this drops slightly to ~0.0482%. Conversely, the even-trained portfolio performs better on its own sample (~0.0700%) but only ~0.0347% on odd data. Overall, the no-short portfolios show slightly lower mean returns compared to the short-selling case, reflecting the limited flexibility of only taking long positions.
+
+**Standard Deviations**: <br>
+TThe volatilities are somewhat lower than in the short-selling case, around 1.1%. This reflects the fact that long-only portfolios typically carry less aggressive, less leveraged positions, leading to more stable but potentially less efficient risk-return trade-offs.
+
+**Sharpe Ratios**: <br>
+The Sharpe ratios here are lower than in the short-selling case, particularly when models are tested on out-of-sample data. The odd-trained portfolio achieves ~0.0659 on its own data but only ~0.0412 when applied to even data, and the even-trained portfolio reaches ~0.0648 in-sample but only ~0.0319 out-of-sample. This suggests that while the no-short constraint reduces risk, it also limits the optimizer’s ability to fully balance risk and return, leading to less efficient portfolios overall.
+
+## 2. Short-Selling
+```{r}
+ret_odd_in_odd_short <- as.vector(odd_fold %*% weights_short_odd) 
+ret_odd_in_even_short <- as.vector(even_fold %*% weights_short_odd) 
+
+ret_even_in_even_short <- as.vector(even_fold %*% weights_short_even) 
+ret_even_in_odd_short <- as.vector(odd_fold %*% weights_short_even)
+
+perf_table <- matrix(NA, nrow = 2, ncol = 2)
+colnames(perf_table) <- c("ODD", "EVEN")
+rownames(perf_table) <- c("ODD", "EVEN")
+
+# Portfolio trained on ODD
+mean_odd_in_odd <- mean(ret_odd_in_odd_short, na.rm = TRUE)
+sd_odd_in_odd <- sd(ret_odd_in_odd_short, na.rm = TRUE)
+sharpe_odd_in_odd <- mean_odd_in_odd / sd_odd_in_odd
+
+mean_odd_in_even <- mean(ret_odd_in_even_short, na.rm = TRUE)
+sd_odd_in_even <- sd(ret_odd_in_even_short, na.rm = TRUE)
+sharpe_odd_in_even <- mean_odd_in_even / sd_odd_in_even
+
+# Portfolio trained on EVEN
+mean_even_in_even <- mean(ret_even_in_even_short, na.rm = TRUE)
+sd_even_in_even <- sd(ret_even_in_even_short, na.rm = TRUE)
+sharpe_even_in_even <- mean_even_in_even / sd_even_in_even
+
+mean_even_in_odd <- mean(ret_even_in_odd_short, na.rm = TRUE)
+sd_even_in_odd <- sd(ret_even_in_odd_short, na.rm = TRUE)
+sharpe_even_in_odd <- mean_even_in_odd / sd_even_in_odd
+
+
+# Create comparison tables
+mean_table <- matrix(c(mean_odd_in_odd, mean_odd_in_even,
+                       mean_even_in_odd, mean_even_in_even),
+                     nrow = 2, byrow = TRUE,
+                     dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+sd_table <- matrix(c(sd_odd_in_odd, sd_odd_in_even,
+                     sd_even_in_odd, sd_even_in_even),
+                   nrow = 2, byrow = TRUE,
+                   dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+sharpe_table <- matrix(c(sharpe_odd_in_odd, sharpe_odd_in_even,
+                         sharpe_even_in_odd, sharpe_even_in_even),
+                       nrow = 2, byrow = TRUE,
+                       dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+
+
+# Display Mean Excess Returns table
+knitr::kable(round(mean_table, 6), caption = "Mean Excess Returns")
+
+# Display Standard Deviations table
+knitr::kable(round(sd_table, 6), caption = "Standard Deviations")
+
+# Display Sharpe Ratios table
+knitr::kable(round(sharpe_table, 6), caption = "Sharpe Ratios")
+
+# Show Sharpe ratio difference
+cat("Difference in Sharpe ratios - With Short-Selling (ODD - EVEN):", 
+    round(sharpe_table["ODD", "ODD"] - sharpe_table["ODD", "EVEN"], 6))
+```
+
+The tables show how the optimized portfolios perform when trained on either the odd or even subsample.
+
+**Mean Excess Returns**: <br>
+Portfolios trained on odd days achieved a mean excess return of ~0.140% on their own data but only ~0.046% when applied to even data. In contrast, even-trained portfolios achieve ~0.100% on even data but only ~0.041% on odd data. This suggests that while each model fits its own subsample reasonably well, performance gets worse when applied out-of-sample, reflecting some overfitting or instability.
+
+**Standard Deviations**: <br>
+The standard deviations are relatively similar across folds, around ~1.3% to ~1.6%. This indicates that regardless of which dataset the portfolio was trained on, the volatility of portfolio returns stays stable. It also suggests that the short-selling strategies did not dramatically increase risk when applied out-of-sample.
+
+**Sharpe Ratios**: <br>
+The Sharpe ratios show that the odd-trained portfolio performs best when tested on its own data (~9.2%) but drops sharply on even data (~2.9%). Similarly, the even-trained portfolio achieves ~7.7% on even data but only ~3.1% on odd data. This highlights that the portfolios are tuned to their own sample characteristics and struggle to generalize perfectly. However, the ability to short-sell improves the Sharpe ratios compared to long-only cases (typically), as negative weights allow better hedging and risk adjustment.
+
+## 3. Conclusion
+There is a clear trend for in-sample vs. out-of-sample patterns for the excess returns and standard deviations for the optimized portfolios. For the mean excess return, the performance dropped quite significantly, while the standard deviation stayed mostly the same. This indicates that the optimizer is able to effectively balance risk and return in its training samples, however the performance tends to drop in out-of-sample tests. <br>
+Overall, these results highlight the challenge of relying on historical data for portfolio optimization - while the optimizer can produce a good in-sample performance, the out-of-sample generalization doesn't work as well, where performance often drops due to estimation errors and market noise.
+
+# Q13. What is the weight of SPY in your portfolios? What would you have expected based on theory?
+
+Our goal here was to identify the weight of SPY in each of the four optimized portfolios and then compare it to what we would have expected from the CAPM theory. 
+
+_Code overview:_ <br>
+We extracted the row for "SPY.adjusted" from "weights_df" to check its portfolio weights across all four optimized portfolios. 
+```{r}
+spy_weights <- weights_df[weights_df$Ticker == "SPY.Adjusted", ]
+print(spy_weights)
+```
+
+_Table description_: Each column in the table shows the weight of SPY in different portfolios
+
+- Odd_NoShort (trained on ODD, no short-selling): SPY weight = 0 -> not included in the portfolio. <br>
+- Odd_Short (trained on ODD, short-selling): SPY weight = -0.14044 	-> expected to perform poorly compared to other stocks. <br>
+- Even_NoShort (trained on even, no short-selling): SPY_weight = 0 -> not included in the portfolio. <br>
+- Even_Short (trained on  even, short-selling): SPY_weight = 0.45286 -> SPY is included, and has a positive weight
+
+SPY is included in both no-short selling portfolios.  
+
+The weight of SPY in the optimized portfolios changes significantly based on the sample and if  short-selling is allowed. In the constrained portfolios (no short-selling), SPY was received a weight of 0 in both the ODD and EVEN training folds, indicating it was not included in the optimal portfolio.
+
+In the unconstrained portfolios, SPY showed a negative weight of −14.1% in the ODD fold and a positive weight of 45.3% in the EVEN fold. This indicates that in the ODD sample, the optimizer found it beneficial to short SPY, while in the even sample, SPY was strongly preferred.
+
+### Comparison
+Based on the theory, especially within the CAPM framework, SPY represents the market portfolio and is expected to obtain a significant positive weight in optimal portfolios. The observed variations might arise from variations in sample returns, their correlations with other assets, or inaccuracies in terms of estimation. Nonetheless, the significant weight in the unconstrained portfolio aligns with theoretical predictions.
+
+
+# Q14. Compute the βi’s and make a scatterplot of βi against the sample means mi. Also estimate the beta’s for the ODD and EVEN samples separately and plot them against each other. How similar are beta’s in subsamples?
+
+_Code overview:_ <br>
+The code computes βᵢ for each stock by regressing its excess returns on SPY (the market proxy). It loops over each stock column, fits a simple linear regression of the stock’s returns on the market returns (using lm()), and extracts the coefficient (β), which measures the stock’s sensitivity to market movements. We then estimated the betas with the function and plotted βᵢ vs sample mean excess return (mᵢ) — checking if CAPM’s prediction holds (higher beta → higher expected return). Next, estimated βᵢ for the odd and even subsamples were compared in a scatterplot to assess stability across subsamples.
+
+```{r}
+estimate_betas <- function(excess_returns_data, market_col = "SPY.Adjusted") {
+  market_returns <- excess_returns_data[, market_col]
+  stock_cols <- colnames(excess_returns_data)
+  
+  betas <- numeric(length(stock_cols))
+  names(betas) <- stock_cols
+  
+  for (i in seq_along(stock_cols)) {
+    stock_returns <- excess_returns_data[, stock_cols[i]]
+    model <- lm(stock_returns ~ market_returns)
+    betas[i] <- coef(model)[2]
+  }
+  return(betas)}
+
+# Estimate betas for full sample and subsamples
+betas_full <- estimate_betas(excess_returns)
+betas_odd <- estimate_betas(odd_fold)
+betas_even <- estimate_betas(even_fold)
+
+# Get sample means (excluding SPY)
+stock_names <- colnames(excess_returns)
+means_full <- colMeans(excess_returns[, stock_names], na.rm = TRUE)
+
+# Plot beta vs sample means
+plot(betas_full, means_full,
+     xlab = "CAPM Beta", ylab = "Sample Mean Excess Return",
+     main = "Mean Excess Return vs Beta", pch = 19, col = "blue") + abline(lm(means_full ~ betas_full), col = "red", lty = 2) + text(betas_full, means_full, labels = names(betas_full), pos =2, cex = 0.5)
+
+# Plot betas: odd vs even
+plot(betas_odd, betas_even,
+     xlab = "Beta (Odd Sample)", ylab = "Beta (Even Sample)",
+     main = "Beta Comparison Across Samples", pch = 19, col = "darkgreen") + abline(0, 1, col = "red", lty = 2)
+par(mfrow = c(1, 1))
+
+# Beta correlation
+beta_correlation <- cor(betas_odd, betas_even)
+print(paste("Correlation between odd and even betas:", round(beta_correlation, 3)))
+```
+**Analysis**: <br>
+_Mean Excess Return vs Beta_ <br>
+In this question, we estimated CAPM betas by regressing each stock’s excess return on SPY, our chosen market proxy. We first plotted the beta estimates against the sample mean excess returns to evaluate whether CAPM’s central prediction — that higher beta stocks should earn higher average returns — held in our data. The resulting plot showed no clear or strong linear relationship between beta and average return, suggesting that CAPM does not explain the cross-sectional variation in returns well for this dataset. This is not unexpected with daily return data, which tends to be noisy and influenced by other factors beyond market exposure. In our data, the red dashed trend line is essentially flat, confirming there is no systematic positive relationship between beta and average return. This indicates that market exposure alone does not explain the cross-section of stock returns here, likely reflecting the importance of other factors (momentum, value, etc.) or simply the high noise in daily data. The stock that stands out the most is SN with the highest mean excess return for a low beta. Therefore we can say that from our data, there is little evidence that higher beta stocks actually earned higher returns. The CAPM relationship between risk (beta) and return is not clearly supported in your dataset.
+
+_Beta Comparison Across Samples_ <br>
+When we examined the stability of beta estimates across time by comparing values estimated on the odd and even subsamples, we found them to be tightly clustered around the 45° line. This visual consistency indicates that beta is a highly stable and reliable measure of systematic risk, even though it may not fully predict expected returns. The computed correlation of 0.96 underlines the exceptional temporal stability of beta—even when estimated on disjoint subsets. While the CAPM may fall short as a complete asset pricing model in this context, beta itself remains a robust and consistent risk metric that can be useful for portfolio construction and further factor-based modeling.
+
+# Q15. Redo questions 11 and 12 with the means implied by CAPM and discuss the results? What are the similarities and differences with question 12? What do you conclude about the usefulness of CAPM for portfolio construction? {.tabset}
+
+## Part 1
+_Code overview:_ <br>
+The following code performs an optimization on the odd and even subsamples of our data. It begins with a function to calculate stock-specific betas relative to the SPY index, since this is used as our market proxy. Then, it computes the CAPM-implied expected returns (μ) by multiplying these betas with the estimated market risk premium (λ), which is the average market return minus the average risk-free rate. The code follows a similar set up as in Question 11 only substituting in the newly calculated means through the CAPM. Lamda is calculated as the case overview states, with the risk-free rate being subtracted from the market returns. Finally, it solves the optimization for both odd and even subsamples under both constraint types, producing optimal portfolio weights. These weights are displayed in a table combining all results for easier inspection. 
+```{r}
+calculate_beta <- function(stock_returns, market_returns) {
+  model <- lm(stock_returns ~ market_returns)
+  coef(model)[2]}
+
+stock_columns <- colnames(excess_returns)
+market_returns <- excess_returns[, "SPY.Adjusted"]
+
+betas_odd <- sapply(stock_columns, function(stock) {
+  calculate_beta(odd_fold[, stock], odd_fold[, "SPY.Adjusted"])
+})
+
+betas_even <- sapply(stock_columns, function(stock) {
+  calculate_beta(even_fold[, stock], even_fold[, "SPY.Adjusted"])
+})
+
+rf <- mean(rf_daily, na.rm = TRUE)
+
+market_return <- mean(market_returns, na.rm = TRUE)
+
+lambda <- market_return - rf
+mu_capm_odd <- betas_odd * lambda
+mu_capm_even <- betas_even * lambda
+
+gamma <- 3
+
+Sigma_odd <- cov(odd_fold, use = "complete.obs")
+Dmat_odd <- 2 * gamma * Sigma_odd
+dvec_odd <- mu_capm_odd
+N_odd <- ncol(Sigma_odd)
+
+Imat_odd <- diag(N_odd)
+nullvec_odd <- rep(0, N_odd)
+optw_noshort_odd_capm <- solve.QP(Dmat_odd, dvec_odd, Imat_odd, nullvec_odd, meq = 0)$solution
+
+Amat_odd <- diag(N_odd)
+bvec_odd <- rep(-1e10, N_odd)
+optw_short_odd_capm <- solve.QP(Dmat_odd, dvec_odd, Amat_odd, bvec_odd, meq = 0)$solution
+
+Sigma_even <- cov(even_fold, use = "complete.obs")
+Dmat_even <- 2 * gamma * Sigma_even
+dvec_even <- mu_capm_even
+N_even <- ncol(Sigma_even)
+
+Imat_even <- diag(N_even)
+nullvec_even <- rep(0, N_even)
+optw_noshort_even_capm <- solve.QP(Dmat_even, dvec_even, Imat_even, nullvec_even, meq = 0)$solution
+
+Amat_even <- diag(N_even)
+bvec_even <- rep(-1e10, N_even)
+optw_short_even_capm <- solve.QP(Dmat_even, dvec_even, Amat_even, bvec_even, meq = 0)$solution
+
+weights_df_capm <- data.frame(
+  Ticker = stock_columns,
+  Odd_NoShort_CAPM = round(optw_noshort_odd_capm, 5),
+  Odd_Short_CAPM = round(optw_short_odd_capm, 5),
+  Even_NoShort_CAPM = round(optw_noshort_even_capm, 5),
+  Even_Short_CAPM = round(optw_short_even_capm, 5)
+)
+
+print(weights_df_capm)
+```
+**Analysis**: <br>
+The stock SPY was used as the market proxy. This is the ticker symbol of the Exchange Traded Fund (ETF) called SPDR that aims to track the S&P500 index. Since this can be assumed to be a good proxy for the return of the market portfolio, the estimated betas were based on it. This means that SPY represents the overall market and therefore all betas will be estimated relative to it. <br> 
+When we then go to print the weights, we see an interesting thing happen. All weights apart from SPY drop to 0. Furthermore, the weights are the same for short and no short-selling in the two folds, but they are still very similar across the folds. The latter is due to the optimal solution not needing negative weights to reach the maximum Sharpe ratio since it is able to find the best portfolio without short-selling any assets. <br>
+
+_What could be a reason for everything dropping to 0?_ <br>
+Since we are using SPY as a market proxy, we are essentially predicting its beta with itself, therefore the optimizer sticks all weight to SPY and zero elsewhere, especially if SPY’s implied return perfectly aligns with the market.
+
+```{r}
+spy_beta_even <- betas_even["SPY.Adjusted.market_returns"]
+print(paste("SPY Beta (Even Fold):", spy_beta_even))
+```
+```{r}
+spy_beta_odd <- betas_odd["SPY.Adjusted.market_returns"]
+print(paste("SPY Beta (Odd Fold):", spy_beta_odd))
+```
+
+As we can see, SPY was given approximately a beta of 1 for both folds. This shows that its implied CAPM return is λ, and all others might have much lower or even negative implied returns. Even if there were another stock that would be able to predict it quite closely, since a beta of 1 means that the stock moves in line with the market, the optimizer will always choose this due to the systematic risk being the same as the market. <br>
+
+### Comparison to Question 11:
+In the sample mean excess returns, many stocks received non-zero weights, meaning that the optimizer chose to distribute the weights between the different stocks to optimize the portfolio. Some are negative and some positive but this is due to the optimizer purely reacting to the sample returns stats. <br>
+The weights from Question 15 are very different. As previously discussed, the optimizer only assigned the weights to SPY due to it being the market proxy. SPY is the tangency portfolio and spans on the efficient frontier therefore when optimizing, the CAPM puts all the weights onto SPY. 
+
+Compared to the CAPM optimizer, the first one chooses historical return patterns to base its optimization off of. Furthermore, it bases its conclusion on the empirical mean and covariance. If the optimization for the CAPM runs correctly, the model is able to efficiently reduce noise and achieves a more stable, consistent weights distribution. 
+
+In terms of stability, CAPM portfolios usually show more stable, consistent weights across folds because beta is a more stable estimate than noisy sample means. As seen in our results, sample mean-based portfolios often often have extreme weights, especially when unconstrained, because the optimizer is trying to chase tiny, noisy return differences. Contrary, CAPM weights are therefore smaller since they are able to rely on a smoother, theoretical mean. 
+
+## Part 2
+_Code overview:_ <br>
+The following code compares the performance of non short-selling CAPM-optimized portfolios across our folds. The code basically cross multiplies the weights between the two folds to then calculate the mean return, standard deviation and Sharpe ratio. The results show each combination of in-sample and out-of-sample values. Lastly, the difference in Sharpe ratios is calculated for the odd-trained portfolio for in-sample vs out-of-sample performance, allowing us to assess how well the CAPM-based portfolio generalizes across samples.
+```{r}
+ret_odd_in_odd_capm <- as.numeric(odd_fold %*% optw_noshort_odd_capm)
+ret_odd_in_even_capm <- as.numeric(even_fold %*% optw_noshort_odd_capm)
+
+ret_even_in_even_capm <- as.numeric(even_fold %*% optw_noshort_even_capm)
+ret_even_in_odd_capm <- as.numeric(odd_fold %*% optw_noshort_even_capm)
+
+mean_odd_odd <- mean(ret_odd_in_odd_capm, na.rm = TRUE)
+sd_odd_odd <- sd(ret_odd_in_odd_capm, na.rm = TRUE)
+sharpe_odd_odd <- mean_odd_odd / sd_odd_odd
+
+mean_odd_even <- mean(ret_odd_in_even_capm, na.rm = TRUE)
+sd_odd_even <- sd(ret_odd_in_even_capm, na.rm = TRUE)
+sharpe_odd_even <- mean_odd_even / sd_odd_even
+
+mean_even_even <- mean(ret_even_in_even_capm, na.rm = TRUE)
+sd_even_even <- sd(ret_even_in_even_capm, na.rm = TRUE)
+sharpe_even_even <- mean_even_even / sd_even_even
+
+mean_even_odd <- mean(ret_even_in_odd_capm, na.rm = TRUE)
+sd_even_odd <- sd(ret_even_in_odd_capm, na.rm = TRUE)
+sharpe_even_odd <- mean_even_odd / sd_even_odd
+
+# Organize results
+mean_table_capm <- matrix(c(mean_odd_odd, mean_odd_even,
+                            mean_even_odd, mean_even_even),
+                          nrow = 2, byrow = TRUE,
+                          dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+sd_table_capm <- matrix(c(sd_odd_odd, sd_odd_even,
+                          sd_even_odd, sd_even_even),
+                        nrow = 2, byrow = TRUE,
+                        dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+sharpe_table_capm <- matrix(c(sharpe_odd_odd, sharpe_odd_even,
+                              sharpe_even_odd, sharpe_even_even),
+                            nrow = 2, byrow = TRUE,
+                            dimnames = list(c("ODD", "EVEN"), c("ODD", "EVEN")))
+
+knitr::kable(round(mean_table_capm, 6), caption = "Mean Excess Returns (CAPM)")
+
+knitr::kable(round(sd_table_capm, 6), caption = "Standard Deviations (CAPM)")
+
+knitr::kable(round(sharpe_table_capm, 6), caption = "Sharpe Ratios (CAPM)")
+
+cat("Difference in Sharpe ratios (ODD - EVEN):", 
+    round(sharpe_table_capm["ODD", "ODD"] - sharpe_table_capm["ODD", "EVEN"], 6))
+```
+### Comparison to Question 12:
+Looking at the values we got in the tables, almost all are higher in Question 12 compared to the CAPM-optimized values. This is due to the model creating more stable and conservative portfolios since it shrinks the expected returns towards the market, in this case SPY, which allows the model to smooth out noise however in return, it limits aggressive bets. <br>
+Looking at the performance in the out-of-sample portfolios, the CAPM performs better. Even if the in-sample performance is lower, the trade off is made for a much better out-of-sample stability, while sample-mean portfolios look good on paper but fail when tested on new data.
+
+The difference of -0.012 between the in-sample vs the out-of-sample and especially the negative value indicates that the Sharpe ratio in the out-of-sample (even) is slightly higher than in-sample (odd). This might be due to noise or overfitting in the in-sample training sample. 
+
+_Conclusion_: <br>
+We can say that the CAPM-optimizer is a useful shrinkage tool since it imposes structure on expected returns. This is especially helpful when sample sizes are limited or returns are volatile, which is the case for daily returns. Furthermore, it is able to generalize better, which is more valuable in actual investing contexts. A potential drawback however from the model, which we can assume is happening, is that the model might understate the return potential of certain stocks that are miss-priced or driven by other factors (e.g., momentum, value, industry trends), because it attributes everything to beta.
+
+# Q16. What happened to the weight of the ‘market portfolio’ SPY?
+
+```{r}
+# Extract SPY weights from all portfolios
+spy_weights <- weights_df_capm[weights_df_capm$Ticker == "SPY.Adjusted", ]
+print(spy_weights)
+```
+
+**Interpretation**: <br>
+Including SPY as both a model input and a portfolio asset double-counted market exposure and potentially distorted the interpretation of the optimization. In a full CAPM framework, SPY’s implied expected return is exactly the equity premium, so leaving in the asset let the optimizer simply treat it as “another” asset that perfectly tracks the market factor. SPY received a material positive weight - equal to its own beta (≈ 1) times the equity premium. 
+
+Including SPY in the portfolio optimization reflects CAPM's prediction that investors should mostly hold the market. Due to its stability, positive expected returns, and high performance under the model, the optimizer chose to give the weights to SPY. This agrees with the theory that one cannot and should be careful in trying to outperform the market. It doesn't mean that one should only follow the recommendations of the CAPM since it doesn't provide much cross-sectional variation in the stocks, however the model proprieties reducing idiosyncratic risks. 
+
+# Q17. Try a few values for k and repeat the cross-validation with the odd/even sample split. Do you see improved performance in the validation samples?
+_Code overview:_ <br>
+The following code performs a shrinkage between the sample means and CAPM expected returns for no short-selling which allows us to test which mix provides the best out-of-sample Sharpe ratio. A sequence of kappa ( from 0 to 1) is used, where k = 0 means it uses only sample means, and k = 1 means it uses only CAPM. The code then calculates the expected returns for the odd and even folds and solves the quadratic equation with solve.QP() which outputs the optimal portfolio weights. Then the out-of-sample Sharpr ratio is computed. The graph plots the Sharpe ratio change as k increases.
+```{r}
+k_values <- seq(0, 1, by = 0.25)
+sharpe_kappa_results <- data.frame(Kappa = k_values, 
+                                   Sharpe_OddInEven = NA, 
+                                   Sharpe_EvenInOdd = NA)
+
+for (i in seq_along(k_values)) {
+  kappa <- k_values[i]
+  
+  mu_odd_shrunk <- (1 - kappa) * mu_odd + kappa * mu_capm_odd
+  mu_even_shrunk <- (1 - kappa) * mu_even + kappa * mu_capm_even
+
+  Dmat_odd <- 2 * gamma * Sigma_odd
+  Dmat_even <- 2 * gamma * Sigma_even
+
+  opt_odd <- solve.QP(Dmat_odd, mu_odd_shrunk, Imat_odd, nullvec_odd, meq = 0)
+  opt_even <- solve.QP(Dmat_even, mu_even_shrunk, Imat_even, nullvec_even, meq = 0)
+
+  w_odd <- opt_odd$solution
+  w_even <- opt_even$solution
+  
+  r_odd_in_even <- even_fold %*% w_odd
+  r_even_in_odd <- odd_fold %*% w_even
+
+  sharpe_kappa_results[i, 2] <- mean(r_odd_in_even, na.rm = TRUE) / sd(r_odd_in_even, na.rm = TRUE)
+  sharpe_kappa_results[i, 3] <- mean(r_even_in_odd, na.rm = TRUE) / sd(r_even_in_odd, na.rm = TRUE)
+}
+
+print(sharpe_kappa_results)
+
+sharpe_long <- sharpe_kappa_results %>%
+  pivot_longer(cols = c("Sharpe_OddInEven", "Sharpe_EvenInOdd"), 
+               names_to = "Type", 
+               values_to = "Sharpe")
+
+ggplot(sharpe_long, aes(x = Kappa, y = Sharpe, color = Type)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  theme_minimal() +
+  labs(title = "Sharpe Ratios vs. Kappa (Blend Weight)",
+       x = "Kappa (Shrinkage Toward CAPM)",
+       y = "Sharpe Ratio",
+       color = "Validation Set") +
+  theme(plot.title = element_text(face = "bold", size = 14))
+
+sharpe_kappa_results$Average_Sharpe <- rowMeans(sharpe_kappa_results[, c("Sharpe_OddInEven", "Sharpe_EvenInOdd")])
+
+best_row <- sharpe_kappa_results[which.max(sharpe_kappa_results$Average_Sharpe), ]
+
+cat("Best Kappa:", best_row$Kappa, "with Average Sharpe:", round(best_row$Average_Sharpe, 4), "\n")
+```
+In Question 17, we examined how blending historical return estimates with CAPM‐based forecasts—via a shrinkage weight κ—impacts out‐of‐sample Sharpe ratios. Starting from a baseline Sharpe of 0.041 when relying solely on sample means (k = 0), we saw performance steadily improve as we introduced CAPM structure, peaking at a Sharpe of 0.0447 with k = 0.75 before declining again at k = 1 (pure CAPM). This clear “hump” demonstrates the bias–variance trade‐off in portfolio estimation: minimal shrinkage leaves us overfitted to noise, while excessive shrinkage discards valuable cross‐sectional signals. The fact that the highest average validation Sharpe occurs at k = 0.75 indicates that a roughly 75% emphasis on CAPM theory combined with 25% historical data offers the most robust, risk‐adjusted performance. In practical terms, achieving even a few basis points of Sharpe improvement through this moderate regularization can translate into significant dollar gains and more stable returns—making shrinkage a powerful tool for real‐world portfolio construction.
+
+
+# Q18. What seems the best value of k? What do you conclude?
+```{r}
+cat("Best Kappa:", best_row$Kappa, "with Average Sharpe:", round(best_row$Average_Sharpe, 4), "\n")
+```
+_Conclusion_: <br>
+Our cross-validation shows that moderate shrinkage (k ≈ 0.75) yields the best out-of-sample Sharpe ratios (0.0394), striking an optimal balance between the flexibility of pure sample means and the stability of pure CAPM inputs. At k = 0, portfolios overfit to idiosyncratic noise - evidenced by large in-sample Sharpe gains that collapse out-of-sample - while k = 1 is overly conservative, under-reacting to genuine deviations from market beta. By blending halfway, we harness Stein–James shrinkage principles: pooling information across assets reduces estimation error without discarding asset‐specific signals. Practically, this moderate shrinkage also produces more diversified portfolios with smaller, less extreme weights, which can lower turnover and transaction costs. For practitioners, setting k around 0.75 offers a disciplined way to improve risk-adjusted returns while maintaining economic interpretability. Going forward, one could refine the shrinkage target (e.g., using multi-factor models) or adapt k dynamically to market regime changes. Overall, this analysis demonstrates that theory-informed regularization is essential for robust portfolio construction in noisy, high-dimensional settings.
